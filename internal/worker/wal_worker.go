@@ -13,17 +13,15 @@ import (
 
 type WALWorker struct {
 	repo         repository.WalletRepoInterface
-	logger       *slog.Logger
 	batchSize    int
 	pollInterval time.Duration
 }
 
 // NewWALWorker creates worker for processing Write-Ahead Log transactions
 // Configures batch processing with customizable size and polling interval
-func NewWALWorker(repo repository.WalletRepoInterface, logger *slog.Logger) *WALWorker {
+func NewWALWorker(repo repository.WalletRepoInterface) *WALWorker {
 	return &WALWorker{
 		repo:         repo,
-		logger:       logger,
 		batchSize:    100,
 		pollInterval: 100 * time.Millisecond,
 	}
@@ -44,7 +42,7 @@ func (w *WALWorker) processLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			w.logger.Info("WAL worker stopped")
+			slog.Info("WAL worker stopped")
 			return
 		case <-ticker.C:
 			w.processBatch(ctx)
@@ -57,7 +55,7 @@ func (w *WALWorker) processLoop(ctx context.Context) {
 func (w *WALWorker) processBatch(ctx context.Context) {
 	transactions, err := w.repo.GetUnprocessedTransactions(ctx, w.batchSize)
 	if err != nil {
-		w.logger.Error("failed to get unprocessed transactions", "error", err)
+		slog.Error("failed to get unprocessed transactions", "error", err)
 		return
 	}
 
@@ -76,7 +74,7 @@ func (w *WALWorker) processBatch(ctx context.Context) {
 		case "WITHDRAW":
 			delta = -tx.Amount
 		default:
-			w.logger.Warn("unknown operation type", "type", tx.OperationType, "txId", tx.ID)
+			slog.Warn("unknown operation type", "type", tx.OperationType, "txId", tx.ID)
 			continue
 		}
 
@@ -89,7 +87,7 @@ func (w *WALWorker) processBatch(ctx context.Context) {
 
 		err := w.repo.ChangeBalance(ctx, walletID, delta)
 		if err != nil {
-			w.logger.Error("failed to update wallet balance",
+			slog.Error("failed to update wallet balance",
 				"walletId", walletID, "delta", delta, "error", err)
 
 			if errors.Is(err, repository.ErrInsufficientFunds) {
@@ -100,11 +98,11 @@ func (w *WALWorker) processBatch(ctx context.Context) {
 
 		err = w.repo.MarkTransactionsProcessed(ctx, txIDs)
 		if err != nil {
-			w.logger.Error("failed to mark transactions as processed",
+			slog.Error("failed to mark transactions as processed",
 				"walletId", walletID, "error", err)
 		}
 
-		w.logger.Debug("processed wallet transactions",
+		slog.Debug("processed wallet transactions",
 			"walletId", walletID, "txCount", len(txIDs), "totalDelta", delta)
 	}
 }
@@ -140,20 +138,20 @@ func (w *WALWorker) handleInsufficientFunds(ctx context.Context, walletID uuid.U
 
 		err := w.repo.ChangeBalance(ctx, walletID, totalDeposit)
 		if err != nil {
-			w.logger.Error("failed to apply deposits after insufficient funds",
+			slog.Error("failed to apply deposits after insufficient funds",
 				"walletId", walletID, "error", err)
 			return
 		}
 
 		err = w.repo.MarkTransactionsProcessed(ctx, depositIDs)
 		if err != nil {
-			w.logger.Error("failed to mark deposits as processed", "error", err)
+			slog.Error("failed to mark deposits as processed", "error", err)
 		}
 
-		w.logger.Warn("applied only deposits due to insufficient funds",
+		slog.Warn("applied only deposits due to insufficient funds",
 			"walletId", walletID, "depositAmount", totalDeposit, "failedWithdraws", len(problematicWithdrawIDs))
 	}
 
-	w.logger.Warn("withdraw transactions postponed due to insufficient funds",
+	slog.Warn("withdraw transactions postponed due to insufficient funds",
 		"walletId", walletID, "count", len(problematicWithdrawIDs))
 }

@@ -6,10 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-
-	"log/slog"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -47,11 +44,7 @@ func (m *MockWalletService) CreateWallet(ctx context.Context, walletID uuid.UUID
 }
 
 func newTestHandler(mockService *MockWalletService) *h.Handler {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		AddSource: false,
-		Level:     slog.LevelDebug,
-	}))
-	return h.NewHandler(mockService, logger)
+	return h.NewHandler(mockService)
 }
 
 func TestHandleChangeBalance(t *testing.T) {

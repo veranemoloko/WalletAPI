@@ -30,13 +30,12 @@ type WalletRepoInterface interface {
 }
 
 type WalletRepo struct {
-	Pool   *pgxpool.Pool
-	Logger *slog.Logger
+	Pool *pgxpool.Pool
 }
 
 // NewWalletRepo creates new wallet repository with database connection pool
-func NewWalletRepo(pool *pgxpool.Pool, logger *slog.Logger) WalletRepoInterface {
-	return &WalletRepo{Pool: pool, Logger: logger}
+func NewWalletRepo(pool *pgxpool.Pool) WalletRepoInterface {
+	return &WalletRepo{Pool: pool}
 }
 
 // GetBalance retrieves base wallet balance from main wallets table
@@ -122,7 +121,7 @@ func (r *WalletRepo) AddTransaction(ctx context.Context, walletID uuid.UUID, ope
 		}
 
 		lastErr = err
-		r.Logger.Warn("retrying WAL insert", "attempt", i+1, "error", err)
+		slog.Warn("retrying WAL insert", "attempt", i+1, "error", err)
 
 		select {
 		case <-writeCtx.Done():
@@ -131,7 +130,7 @@ func (r *WalletRepo) AddTransaction(ctx context.Context, walletID uuid.UUID, ope
 		}
 	}
 
-	r.Logger.Error("failed to add transaction to WAL after retries",
+	slog.Error("failed to add transaction to WAL after retries",
 		"error", lastErr, "walletId", walletID)
 	return lastErr
 }

@@ -29,26 +29,26 @@ func main() {
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
-	if err := db.Migrate(cfg.DatabaseURL, cfg.MigrationsDir, logger); err != nil {
+	if err := db.Migrate(cfg.DatabaseURL, cfg.MigrationsDir); err != nil {
 		logger.Error("migration failed", "error", err)
 		os.Exit(1)
 	}
 
 	ctx := context.Background()
-	pool, err := db.ConnectPool(ctx, cfg.DatabaseURL, logger, cfg)
+	pool, err := db.ConnectPool(ctx, cfg.DatabaseURL, cfg)
 	if err != nil {
 		os.Exit(1)
 	}
 	defer pool.Close()
 
-	walletRepo := repository.NewWalletRepo(pool, logger)
+	walletRepo := repository.NewWalletRepo(pool)
 	walletService := service.NewWalletService(walletRepo)
-	handler := apphttp.NewHandler(walletService, logger)
+	handler := apphttp.NewHandler(walletService)
 
-	walWorker := worker.NewWALWorker(walletRepo, logger)
+	walWorker := worker.NewWALWorker(walletRepo)
 	walWorker.Start(ctx)
 
-	balanceRefresher := service.NewBalanceRefresher(pool, logger)
+	balanceRefresher := service.NewBalanceRefresher(pool)
 	balanceRefresher.Start(ctx)
 
 	r := gin.New()

@@ -16,7 +16,7 @@ import (
 // ConnectPool establishes a managed connection pool to PostgreSQL database
 // Implements retry logic with configurable timeouts and connection limits
 // Returns configured connection pool or error after max retry attempts
-func ConnectPool(ctx context.Context, dsn string, logger *slog.Logger, cfg *config.Config) (*pgxpool.Pool, error) {
+func ConnectPool(ctx context.Context, dsn string, cfg *config.Config) (*pgxpool.Pool, error) {
 	timeout := time.After(30 * time.Second)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -38,17 +38,17 @@ func ConnectPool(ctx context.Context, dsn string, logger *slog.Logger, cfg *conf
 		case <-ticker.C:
 			pool, err := pgxpool.NewWithConfig(ctx, cfgPool)
 			if err != nil {
-				logger.Warn("failed to create pgx pool, retrying...", "error", err)
+				slog.Warn("failed to create pgx pool, retrying...", "error", err)
 				continue
 			}
 
 			if err = pool.Ping(ctx); err != nil {
-				logger.Warn("database not ready, retrying...", "error", err)
+				slog.Warn("database not ready, retrying...", "error", err)
 				pool.Close()
 				continue
 			}
 
-			logger.Info("connected to database")
+			slog.Info("connected to database")
 			return pool, nil
 		}
 	}
@@ -56,21 +56,21 @@ func ConnectPool(ctx context.Context, dsn string, logger *slog.Logger, cfg *conf
 
 // Migrate executes database schema migrations using Goose migration tool
 // Returns error if migration fails or connection cannot be established
-func Migrate(dsn, migrationsDir string, logger *slog.Logger) error {
-	logger.Info("running database migrations", "dir", migrationsDir)
+func Migrate(dsn, migrationsDir string) error {
+	slog.Info("running database migrations", "dir", migrationsDir)
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
-		logger.Error("failed to open db for migrations", "error", err)
+		slog.Error("failed to open db for migrations", "error", err)
 		return err
 	}
 	defer db.Close()
 
 	if err := goose.Up(db, migrationsDir); err != nil {
-		logger.Error("failed to run migrations", "error", err)
+		slog.Error("failed to run migrations", "error", err)
 		return err
 	}
 
-	logger.Info("database migrations applied successfully")
+	slog.Info("database migrations applied successfully")
 	return nil
 }

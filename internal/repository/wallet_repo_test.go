@@ -3,7 +3,6 @@ package repository_test
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"sync"
 	"testing"
@@ -95,8 +94,7 @@ func TestWalletRepo_Integration(t *testing.T) {
 		}
 	}()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{}))
-	repo := repository.NewWalletRepo(pool, logger)
+	repo := repository.NewWalletRepo(pool)
 	walletID := uuid.New()
 
 	wallet := &model.Wallet{
@@ -145,8 +143,7 @@ func TestWalletRepo_ParallelTransactions(t *testing.T) {
 		}
 	}()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{}))
-	repo := repository.NewWalletRepo(pool, logger)
+	repo := repository.NewWalletRepo(pool)
 
 	wallets := make([]uuid.UUID, 3)
 	initialBalance := int64(1000)
