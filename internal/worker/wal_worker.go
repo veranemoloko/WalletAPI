@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -50,7 +51,6 @@ func (w *WALWorker) processLoop(ctx context.Context) {
 	}
 }
 
-// processBatch retrieves and processes batch of unprocessed transactions
 // Groups transactions by wallet for efficient batch updates
 func (w *WALWorker) processBatch(ctx context.Context) {
 	transactions, err := w.repo.GetUnprocessedTransactions(ctx, w.batchSize)
@@ -68,13 +68,13 @@ func (w *WALWorker) processBatch(ctx context.Context) {
 
 	for _, tx := range transactions {
 		var delta int64
-		switch tx.OperationType {
+		switch op := tx.OperationType; op {
 		case "DEPOSIT":
 			delta = tx.Amount
 		case "WITHDRAW":
 			delta = -tx.Amount
 		default:
-			slog.Warn("unknown operation type", "type", tx.OperationType, "txId", tx.ID)
+			slog.Warn("unknown operation type", "type", op, "txId", tx.ID)
 			continue
 		}
 
@@ -91,7 +91,9 @@ func (w *WALWorker) processBatch(ctx context.Context) {
 				"walletId", walletID, "delta", delta, "error", err)
 
 			if errors.Is(err, repository.ErrInsufficientFunds) {
-				w.handleInsufficientFunds(ctx, walletID, txIDs, transactions)
+				if handleErr := w.handleInsufficientFunds(ctx, walletID, txIDs, transactions); handleErr != nil {
+					slog.Error("failed to handle insufficient funds", "error", handleErr)
+				}
 			}
 			continue
 		}
@@ -107,51 +109,48 @@ func (w *WALWorker) processBatch(ctx context.Context) {
 	}
 }
 
-// handleInsufficientFunds manages partial transaction processing
-// Applies deposits while postponing withdrawals that exceed balance
-func (w *WALWorker) handleInsufficientFunds(ctx context.Context, walletID uuid.UUID, txIDs []int64, allTransactions []model.Transaction) {
-	var problematicWithdrawIDs []int64
-	var depositIDs []int64
+// handleInsufficientFunds manages failed transactions due to insufficient funds
+// Marks all transactions as processed and logs about withdrawal failures
+func (w *WALWorker) handleInsufficientFunds(ctx context.Context, walletID uuid.UUID, txIDs []int64, transactions []model.Transaction) error {
+	txMap := make(map[int64]model.Transaction, len(transactions))
+	for _, tx := range transactions {
+		txMap[tx.ID] = tx
+	}
+
+	var failedWithdrawIDs []int64
+	var totalDeposit int64
 
 	for _, txID := range txIDs {
-		for _, tx := range allTransactions {
-			if tx.ID == txID {
-				if tx.OperationType == "WITHDRAW" {
-					problematicWithdrawIDs = append(problematicWithdrawIDs, txID)
-				} else {
-					depositIDs = append(depositIDs, txID)
-				}
-				break
-			}
+		tx, exists := txMap[txID]
+		if !exists {
+			continue
+		}
+
+		switch op := tx.OperationType; op {
+		case "WITHDRAW":
+			failedWithdrawIDs = append(failedWithdrawIDs, txID)
+		case "DEPOSIT":
+			totalDeposit += tx.Amount
+		default:
+			slog.Warn("unexpected operation type in insufficient funds handling",
+				"type", op, "txId", txID)
 		}
 	}
 
-	if len(depositIDs) > 0 {
-		var totalDeposit int64
-		for _, tx := range allTransactions {
-			for _, depositID := range depositIDs {
-				if tx.ID == depositID && tx.OperationType == "DEPOSIT" {
-					totalDeposit += tx.Amount
-				}
-			}
+	if totalDeposit > 0 {
+		if err := w.repo.ChangeBalance(ctx, walletID, totalDeposit); err != nil {
+			return fmt.Errorf("apply deposits: %w", err)
 		}
-
-		err := w.repo.ChangeBalance(ctx, walletID, totalDeposit)
-		if err != nil {
-			slog.Error("failed to apply deposits after insufficient funds",
-				"walletId", walletID, "error", err)
-			return
-		}
-
-		err = w.repo.MarkTransactionsProcessed(ctx, depositIDs)
-		if err != nil {
-			slog.Error("failed to mark deposits as processed", "error", err)
-		}
-
-		slog.Warn("applied only deposits due to insufficient funds",
-			"walletId", walletID, "depositAmount", totalDeposit, "failedWithdraws", len(problematicWithdrawIDs))
 	}
 
-	slog.Warn("withdraw transactions postponed due to insufficient funds",
-		"walletId", walletID, "count", len(problematicWithdrawIDs))
+	if err := w.repo.MarkTransactionsProcessed(ctx, txIDs); err != nil {
+		return fmt.Errorf("mark transactions processed: %w", err)
+	}
+
+	if len(failedWithdrawIDs) > 0 {
+		slog.Warn("withdraw transactions failed due to insufficient funds",
+			"walletId", walletID, "count", len(failedWithdrawIDs), "txIDs", failedWithdrawIDs)
+	}
+
+	return nil
 }
